@@ -72,10 +72,11 @@ module.exports = class Client {
       maxInFlightRequests = null,
       instrumentationEmitter = null,
       isolationLevel,
+      retry = this[PRIVATE.CLUSTER_RETRY],
     }) =>
       new Cluster({
         logger: this[PRIVATE.LOGGER],
-        retry: this[PRIVATE.CLUSTER_RETRY],
+        retry,
         offsets: this[PRIVATE.OFFSETS],
         socketFactory,
         brokers,
@@ -190,13 +191,15 @@ module.exports = class Client {
    */
   admin({ retry } = {}) {
     const instrumentationEmitter = new InstrumentationEventEmitter()
+    const retryOptions = { ...this[PRIVATE.CLUSTER_RETRY], ...retry }
     const cluster = this[PRIVATE.CREATE_CLUSTER]({
       allowAutoTopicCreation: false,
       instrumentationEmitter,
+      retry: retryOptions,
     })
 
     return createAdmin({
-      retry: { ...this[PRIVATE.CLUSTER_RETRY], ...retry },
+      retry: retryOptions,
       logger: this[PRIVATE.LOGGER],
       instrumentationEmitter,
       cluster,
