@@ -131,6 +131,8 @@ module.exports = ({
       )
     }
 
+    const topicNamesArray = Array.from(topicNames.values())
+
     for (const { topic, configEntries } of topics) {
       if (configEntries == null) {
         continue
@@ -166,12 +168,11 @@ module.exports = ({
 
     return retrier(async (bail, retryCount, retryTime) => {
       try {
-        await cluster.refreshMetadata()
+        await cluster.refreshMetadata(topicNamesArray)
         const broker = await cluster.findControllerBroker()
         await broker.createTopics({ topics, validateOnly, timeout })
 
         if (waitForLeaders) {
-          const topicNamesArray = Array.from(topicNames.values())
           await retryOnLeaderNotAvailable(async () => await broker.metadata(topicNamesArray), {
             delay: 100,
             maxWait: timeout,

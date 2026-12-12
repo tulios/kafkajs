@@ -126,8 +126,28 @@ describe('Admin', () => {
       ).resolves.toEqual(true)
 
       expect(cluster.refreshMetadata).toHaveBeenCalledTimes(2)
+      expect(cluster.refreshMetadata).toHaveBeenNthCalledWith(1, [topicName])
+      expect(cluster.refreshMetadata).toHaveBeenNthCalledWith(2, [topicName])
       expect(cluster.findControllerBroker).toHaveBeenCalledTimes(2)
       expect(broker.createTopics).toHaveBeenCalledTimes(1)
+    })
+
+    test('refreshes metadata for the topics being created', async () => {
+      const cluster = createCluster()
+      const broker = { createTopics: jest.fn(() => true) }
+
+      cluster.refreshMetadata = jest.fn()
+      cluster.findControllerBroker = jest.fn(() => broker)
+
+      admin = createAdmin({ cluster, logger: newLogger() })
+      await expect(
+        admin.createTopics({
+          waitForLeaders: false,
+          topics: [{ topic: topicName }],
+        })
+      ).resolves.toEqual(true)
+
+      expect(cluster.refreshMetadata).toHaveBeenCalledWith([topicName])
     })
 
     test('ignore already created topics and return false', async () => {
@@ -150,7 +170,7 @@ describe('Admin', () => {
         })
       ).resolves.toEqual(false)
 
-      expect(cluster.refreshMetadata).toHaveBeenCalledTimes(1)
+      expect(cluster.refreshMetadata).toHaveBeenCalledWith([topicName])
       expect(cluster.findControllerBroker).toHaveBeenCalledTimes(1)
       expect(broker.createTopics).toHaveBeenCalledTimes(1)
     })
@@ -177,6 +197,7 @@ describe('Admin', () => {
 
       expect(broker.metadata).toHaveBeenCalledTimes(1)
       expect(broker.metadata).toHaveBeenCalledWith([topicName, topic2, topic3])
+      expect(cluster.refreshMetadata).toHaveBeenCalledWith([topicName, topic2, topic3])
     })
 
     test('forward non ignorable errors with topic name metadata', async () => {
@@ -200,7 +221,7 @@ describe('Admin', () => {
         })
       ).rejects.toBeInstanceOf(KafkaJSAggregateError)
 
-      expect(cluster.refreshMetadata).toHaveBeenCalledTimes(1)
+      expect(cluster.refreshMetadata).toHaveBeenCalledWith([topicName])
       expect(cluster.findControllerBroker).toHaveBeenCalledTimes(1)
       expect(broker.createTopics).toHaveBeenCalledTimes(1)
     })
