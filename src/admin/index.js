@@ -166,7 +166,7 @@ module.exports = ({
 
     return retrier(async (bail, retryCount, retryTime) => {
       try {
-        await cluster.refreshMetadata()
+        await cluster.refreshMetadataIfNecessary()
         const broker = await cluster.findControllerBroker()
         await broker.createTopics({ topics, validateOnly, timeout })
 
@@ -183,6 +183,7 @@ module.exports = ({
       } catch (e) {
         if (e.type === 'NOT_CONTROLLER') {
           logger.warn('Could not create topics', { error: e.message, retryCount, retryTime })
+          await cluster.refreshMetadata()
           throw e
         }
 

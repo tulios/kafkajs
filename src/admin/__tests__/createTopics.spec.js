@@ -109,6 +109,7 @@ describe('Admin', () => {
       const cluster = createCluster()
       const broker = { createTopics: jest.fn(() => true) }
 
+      cluster.refreshMetadataIfNecessary = jest.fn()
       cluster.refreshMetadata = jest.fn()
       cluster.findControllerBroker = jest
         .fn()
@@ -125,16 +126,37 @@ describe('Admin', () => {
         })
       ).resolves.toEqual(true)
 
-      expect(cluster.refreshMetadata).toHaveBeenCalledTimes(2)
+      expect(cluster.refreshMetadataIfNecessary).toHaveBeenCalledTimes(2)
+      expect(cluster.refreshMetadata).toHaveBeenCalledTimes(1)
       expect(cluster.findControllerBroker).toHaveBeenCalledTimes(2)
       expect(broker.createTopics).toHaveBeenCalledTimes(1)
+    })
+
+    test('uses cached metadata when creating topics', async () => {
+      const cluster = createCluster()
+      const broker = { createTopics: jest.fn(() => true) }
+
+      cluster.refreshMetadataIfNecessary = jest.fn()
+      cluster.refreshMetadata = jest.fn()
+      cluster.findControllerBroker = jest.fn(() => broker)
+
+      admin = createAdmin({ cluster, logger: newLogger() })
+      await expect(
+        admin.createTopics({
+          waitForLeaders: false,
+          topics: [{ topic: topicName }],
+        })
+      ).resolves.toEqual(true)
+
+      expect(cluster.refreshMetadataIfNecessary).toHaveBeenCalledTimes(1)
+      expect(cluster.refreshMetadata).not.toHaveBeenCalled()
     })
 
     test('ignore already created topics and return false', async () => {
       const cluster = createCluster()
       const broker = { createTopics: jest.fn() }
 
-      cluster.refreshMetadata = jest.fn()
+      cluster.refreshMetadataIfNecessary = jest.fn()
       cluster.findControllerBroker = jest.fn(() => broker)
       broker.createTopics.mockImplementationOnce(() => {
         throw new KafkaJSAggregateError('error', [
@@ -150,7 +172,7 @@ describe('Admin', () => {
         })
       ).resolves.toEqual(false)
 
-      expect(cluster.refreshMetadata).toHaveBeenCalledTimes(1)
+      expect(cluster.refreshMetadataIfNecessary).toHaveBeenCalledTimes(1)
       expect(cluster.findControllerBroker).toHaveBeenCalledTimes(1)
       expect(broker.createTopics).toHaveBeenCalledTimes(1)
     })
@@ -162,7 +184,7 @@ describe('Admin', () => {
       const cluster = createCluster()
       const broker = { createTopics: jest.fn(), metadata: jest.fn(() => true) }
 
-      cluster.refreshMetadata = jest.fn()
+      cluster.refreshMetadataIfNecessary = jest.fn()
       cluster.findControllerBroker = jest.fn(() => broker)
 
       broker.createTopics.mockImplementationOnce(() => true)
@@ -183,7 +205,7 @@ describe('Admin', () => {
       const cluster = createCluster()
       const broker = { createTopics: jest.fn(), metadata: jest.fn(() => true) }
 
-      cluster.refreshMetadata = jest.fn()
+      cluster.refreshMetadataIfNecessary = jest.fn()
       cluster.findControllerBroker = jest.fn(() => broker)
 
       broker.createTopics.mockImplementationOnce(() => {
@@ -200,7 +222,7 @@ describe('Admin', () => {
         })
       ).rejects.toBeInstanceOf(KafkaJSAggregateError)
 
-      expect(cluster.refreshMetadata).toHaveBeenCalledTimes(1)
+      expect(cluster.refreshMetadataIfNecessary).toHaveBeenCalledTimes(1)
       expect(cluster.findControllerBroker).toHaveBeenCalledTimes(1)
       expect(broker.createTopics).toHaveBeenCalledTimes(1)
     })
