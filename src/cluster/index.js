@@ -107,8 +107,8 @@ module.exports = class Cluster {
       return await this.brokerPool.connect()
     })
 
-    this[PRIVATE.REFRESH_METADATA] = sharedPromiseTo(async () => {
-      return await this.brokerPool.refreshMetadata(Array.from(this.targetTopics))
+    this[PRIVATE.REFRESH_METADATA] = sharedPromiseTo(async topics => {
+      return await this.brokerPool.refreshMetadata(topics || Array.from(this.targetTopics))
     })
 
     this[PRIVATE.REFRESH_METADATA_IF_NECESSARY] = sharedPromiseTo(async () => {
@@ -166,10 +166,11 @@ module.exports = class Cluster {
 
   /**
    * @public
+   * @param {Array<String>} [topics]
    * @returns {Promise<void>}
    */
-  async refreshMetadata() {
-    await this[PRIVATE.REFRESH_METADATA]()
+  async refreshMetadata(topics) {
+    await this[PRIVATE.REFRESH_METADATA](topics)
   }
 
   /**

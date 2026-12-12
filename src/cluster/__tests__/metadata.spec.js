@@ -28,6 +28,14 @@ describe('Cluster > metadata', () => {
     expect(topics).toEqual([topic1, topic2].sort())
   })
 
+  test('refreshes metadata for a set of topics and preserves controller discovery', async () => {
+    await cluster.refreshMetadata([topic1, topic2])
+
+    const topics = cluster.brokerPool.metadata.topicMetadata.map(({ topic }) => topic).sort()
+    expect(topics).toEqual([topic1, topic2].sort())
+    await expect(cluster.findControllerBroker()).resolves.toBeTruthy()
+  })
+
   test('returns metadata for all topics', async () => {
     const response = await cluster.metadata({ topics: [] })
     expect(response.topicMetadata.length).toBeGreaterThanOrEqual(3)
