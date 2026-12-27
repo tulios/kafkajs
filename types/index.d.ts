@@ -547,14 +547,13 @@ export type Admin = {
       topic: string
       partitions: number[]
     }>
-    timeout?: number
   }): Promise<Array<{
     topic: string
     partitions: Array<{
       partition: number
       errorCode: number
     }>
-  >>
+  }>>
   alterPartitionReassignments(request: {
     topics: PartitionReassignment[]
     timeout?: number

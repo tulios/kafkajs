@@ -82,6 +82,9 @@ describe('Admin', () => {
       const offsetsBefore = await admin.fetchOffsets({ groupId, topics: [{ topic: topicName }] })
       expect(offsetsBefore.length).toBeGreaterThan(0)
 
+      // Kafka refuses to delete offsets for a topic the group is still subscribed to
+      await consumer.stop()
+
       // Delete the consumer group offsets for the topic
       const res = await admin.deleteConsumerGroupOffsets({
         groupId,

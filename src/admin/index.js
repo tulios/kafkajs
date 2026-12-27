@@ -1116,16 +1116,11 @@ module.exports = ({
    * @param {Object} request
    * @param {string} request.groupId
    * @param {Array<{ topic: string, partitions: number[] }>} request.topics
-   * @param {number} [request.timeout]
    * @return {Promise<Array<{ topic: string, partitions: Array<{ partition: number, errorCode: number, error?: any }> }>>}
    */
-  const deleteConsumerGroupOffsets = async ({ groupId, topics, timeout }) => {
+  const deleteConsumerGroupOffsets = async ({ groupId, topics }) => {
     if (!groupId) {
       throw new KafkaJSNonRetriableError(`Invalid groupId ${groupId}`)
-    }
-
-    if (!topics) {
-      throw new KafkaJSNonRetriableError('Missing required topics array')
     }
 
     if (!Array.isArray(topics)) {
@@ -1142,11 +1137,13 @@ module.exports = ({
       }
 
       for (const partition of partitions) {
-        if (!partition || typeof partition !== 'number' || partition < 0) {
+        if (typeof partition !== 'number' || partition < 0) {
           throw new KafkaJSNonRetriableError(`Invalid partition entry for topic ${topic}`)
         }
       }
     }
+
+    if (topics.length === 0) return []
 
     const retrier = createRetry(retry)
 
@@ -1154,32 +1151,16 @@ module.exports = ({
       try {
         await cluster.refreshMetadata()
 
-        const brokersPerGroups = {}
-        const brokersPerNode = {}
+        const coordinator = await cluster.findGroupCoordinator({ groupId })
+        const { results } = await coordinator.deleteConsumerGroupOffsets({ groupId, topics })
 
-        for (const { topic, partitions } of topics) {
-          const broker = await cluster.findGroupCoordinator({ groupId })
-          if (!brokersPerGroups[broker.nodeId]) {
-            brokersPerGroups[broker.nodeId] = []
-          }
-          brokersPerGroups[broker.nodeId].push({ topic, partitions })
-          brokersPerNode[broker.nodeId] = broker
-        }
-
-        const res = await Promise.all(
-          Object.keys(brokersPerNode).map(
-            async nodeId =>
-              await brokersPerNode[nodeId].deleteConsumerGroupOffsets({
-                groupId,
-                topics: brokersPerGroups[nodeId],
-                timeout,
-              })
-          )
-        )
-
-        return res.flatMap(({ results }) => results)
+        return results
       } catch (e) {
-        if (e.type === 'NOT_CONTROLLER' || e.type === 'COORDINATOR_NOT_AVAILABLE') {
+        if (
+          e.type === 'NOT_COORDINATOR_FOR_GROUP' ||
+          e.type === 'GROUP_COORDINATOR_NOT_AVAILABLE' ||
+          e.type === 'GROUP_LOAD_IN_PROGRESS'
+        ) {
           logger.warn('Could not delete consumer group offsets', {
             error: e.message,
             retryCount,
@@ -1187,6 +1168,7 @@ module.exports = ({
           })
           throw e
         }
+
         bail(e)
       }
     })

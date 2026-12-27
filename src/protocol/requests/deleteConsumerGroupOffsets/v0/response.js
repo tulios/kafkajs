@@ -2,7 +2,8 @@ const Decoder = require('../../../decoder')
 const { failure, createErrorFromCode } = require('../../../error')
 
 /**
- * DeleteConsumerGroupOffsets Response (Version: 0) => throttle_time_ms [results]
+ * DeleteConsumerGroupOffsets Response (Version: 0) => error_code throttle_time_ms [results]
+ *   error_code => INT16
  *   throttle_time_ms => INT32
  *   results => topic [partitions]
  *     topic => STRING
@@ -12,7 +13,7 @@ const { failure, createErrorFromCode } = require('../../../error')
  */
 
 const decodePartition = decoder => ({
-  partitionIndex: decoder.readInt32(),
+  partition: decoder.readInt32(),
   errorCode: decoder.readInt16(),
 })
 
@@ -23,6 +24,7 @@ const decodeTopic = decoder => ({
 
 const decode = async rawData => {
   const decoder = new Decoder(rawData)
+  const errorCode = decoder.readInt16()
   const throttleTimeMs = decoder.readInt32()
   const results = decoder.readArray(decodeTopic)
 
@@ -34,12 +36,17 @@ const decode = async rawData => {
     }
   }
   return {
+    errorCode,
     throttleTimeMs,
     results,
   }
 }
 
 const parse = async data => {
+  if (failure(data.errorCode)) {
+    throw createErrorFromCode(data.errorCode)
+  }
+
   return data
 }
 
