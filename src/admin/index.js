@@ -1113,6 +1113,68 @@ module.exports = ({
   }
 
   /**
+   * @param {Object} request
+   * @param {string} request.groupId
+   * @param {Array<{ topic: string, partitions: number[] }>} request.topics
+   * @return {Promise<Array<{ topic: string, partitions: Array<{ partition: number, errorCode: number, error?: any }> }>>}
+   */
+  const deleteConsumerGroupOffsets = async ({ groupId, topics }) => {
+    if (!groupId) {
+      throw new KafkaJSNonRetriableError(`Invalid groupId ${groupId}`)
+    }
+
+    if (!Array.isArray(topics)) {
+      throw new KafkaJSNonRetriableError('Expected topics array to be set')
+    }
+
+    for (const { topic, partitions } of topics) {
+      if (!topic || typeof topic !== 'string') {
+        throw new KafkaJSNonRetriableError(`Invalid topic ${topic}`)
+      }
+
+      if (!partitions || partitions.length === 0) {
+        throw new KafkaJSNonRetriableError(`Invalid partitions for topic ${topic}`)
+      }
+
+      for (const partition of partitions) {
+        if (typeof partition !== 'number' || partition < 0) {
+          throw new KafkaJSNonRetriableError(`Invalid partition entry for topic ${topic}`)
+        }
+      }
+    }
+
+    if (topics.length === 0) return []
+
+    const retrier = createRetry(retry)
+
+    return retrier(async (bail, retryCount, retryTime) => {
+      try {
+        await cluster.refreshMetadata()
+
+        const coordinator = await cluster.findGroupCoordinator({ groupId })
+        const { results } = await coordinator.deleteConsumerGroupOffsets({ groupId, topics })
+
+        return results
+      } catch (e) {
+        if (
+          e.type === 'NOT_COORDINATOR_FOR_GROUP' ||
+          e.type === 'GROUP_COORDINATOR_NOT_AVAILABLE' ||
+          e.type === 'GROUP_LOAD_IN_PROGRESS'
+        ) {
+          logger.warn('Could not delete consumer group offsets', {
+            error: e.message,
+            retryCount,
+            retryTime,
+          })
+          throw e
+        }
+
+        bail(e)
+      }
+    })
+  }
+
+  /**
    * @param {Array<ACLEntry>} acl
    * @return {Promise<void>}
    *
@@ -1600,6 +1662,7 @@ module.exports = ({
     deleteAcls,
     createAcls,
     deleteTopicRecords,
+    deleteConsumerGroupOffsets,
     alterPartitionReassignments,
     listPartitionReassignments,
   }
