@@ -68,6 +68,72 @@ describe('Network > Connection', () => {
         expect(connection.isConnected()).toEqual(false)
       })
 
+      test('late events from a superseded socket do not disconnect the new socket', async () => {
+        const sockets = []
+        const socketFactory = ({ onConnect }) => {
+          const socket = new EventEmitter()
+          socket.end = jest.fn()
+          socket.unref = jest.fn()
+          socket.write = jest.fn()
+          sockets.push(socket)
+          if (sockets.length > 1) {
+            setTimeout(onConnect, 10)
+          }
+          return socket
+        }
+        connection = new Connection({
+          ...connectionOpts({ connectionTimeout: 50 }),
+          socketFactory,
+        })
+
+        await expect(connection.connect()).rejects.toHaveProperty('message', 'Connection timeout')
+        await expect(connection.connect()).resolves.toEqual(true)
+        expect(connection.isConnected()).toEqual(true)
+
+        sockets[0].emit('error', new Error('late error'))
+        sockets[0].emit('end')
+        sockets[0].emit('close')
+        await sleep(10)
+
+        expect(connection.isConnected()).toEqual(true)
+        expect(sockets[1].end).not.toHaveBeenCalled()
+      })
+
+      test('rejects when the socket closes before connecting', async () => {
+        const socketFactory = () => {
+          const socket = new EventEmitter()
+          socket.end = () => {}
+          socket.unref = () => {}
+          setTimeout(() => socket.emit('close'), 10)
+          return socket
+        }
+        connection = new Connection({
+          ...connectionOpts({ connectionTimeout: 5000 }),
+          socketFactory,
+        })
+
+        await expect(connection.connect()).rejects.toHaveProperty('message', 'Closed connection')
+        expect(connection.isConnected()).toEqual(false)
+      })
+
+      test('disconnect while connecting rejects the pending connect', async () => {
+        const socketFactory = () => {
+          const socket = new EventEmitter()
+          socket.end = jest.fn()
+          socket.unref = jest.fn()
+          return socket
+        }
+        connection = new Connection({
+          ...connectionOpts({ connectionTimeout: 5000 }),
+          socketFactory,
+        })
+
+        const connectPromise = connection.connect()
+        await connection.disconnect()
+        await expect(connectPromise).rejects.toHaveProperty('message', 'Closed connection')
+        expect(connection.socket.end).toHaveBeenCalled()
+      })
+
       test('sets the authenticatedAt timer', async () => {
         connection.authenticatedAt = process.hrtime()
         await connection.connect()

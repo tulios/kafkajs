@@ -315,12 +315,14 @@ module.exports = class BrokerPool {
     }
 
     return this.retrier(async (bail, retryCount, retryTime) => {
+      const connectAttemptsBefore = broker.connectAttempts
       try {
         await broker.connect()
       } catch (e) {
-        if (e.name === 'KafkaJSConnectionError' || e.type === 'ILLEGAL_SASL_STATE') {
-          await broker.disconnect()
-        }
+        // Broker.connect already cleaned up its own failed attempt while
+        // holding the broker lock. Disconnecting here would race the next
+        // waiting connect and could end its new socket.
+        const newerAttemptStarted = broker.connectAttempts > connectAttemptsBefore + 1
 
         // To avoid reconnecting to an unavailable host, we bail on connection errors
         // and refresh metadata on a higher level before reconnecting
@@ -328,8 +330,10 @@ module.exports = class BrokerPool {
           return bail(e)
         }
 
-        if (e.type === 'ILLEGAL_SASL_STATE') {
-          // Rebuild the connection pool since it can't recover from illegal SASL state
+        if (e.type === 'ILLEGAL_SASL_STATE' && !newerAttemptStarted) {
+          // Rebuild the connection pool since it can't recover from illegal SASL state.
+          // Skipped if a newer connect attempt already started on the
+          // current pool; that attempt's own failure handling will rebuild.
           broker.connectionPool = await this.connectionPoolBuilder.build({
             host: broker.connectionPool.host,
             port: broker.connectionPool.port,

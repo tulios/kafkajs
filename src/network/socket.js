@@ -9,6 +9,7 @@
  * @param {() => void} options.onEnd
  * @param {(err: Error) => void} options.onError
  * @param {() => void} options.onTimeout
+ * @param {() => void} [options.onClose]
  */
 module.exports = ({
   socketFactory,
@@ -20,6 +21,7 @@ module.exports = ({
   onEnd,
   onError,
   onTimeout,
+  onClose,
 }) => {
   const socket = socketFactory({ host, port, ssl, onConnect })
 
@@ -27,6 +29,9 @@ module.exports = ({
   socket.on('end', onEnd)
   socket.on('error', onError)
   socket.on('timeout', onTimeout)
+  if (onClose) {
+    socket.on('close', onClose)
+  }
 
   return socket
 }
