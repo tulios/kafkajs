@@ -60,6 +60,7 @@ module.exports = class Broker {
     })
 
     this.lookupRequest = notInitializedLookup
+    this.connectAttempts = 0
   }
 
   /**
@@ -78,6 +79,7 @@ module.exports = class Broker {
    */
   async connect() {
     await this.lock.acquire()
+    this.connectAttempts++
     try {
       if (this.isConnected()) {
         return
@@ -109,6 +111,15 @@ module.exports = class Broker {
       }
 
       await connection.authenticate()
+    } catch (e) {
+      // Clean up the failed attempt while still holding the lock.
+      // Releasing the lock first would hand it synchronously to the next
+      // waiting connect, which installs a new socket; a disconnect after
+      // that point would end the new attempt's socket instead of this one.
+      try {
+        await this.disconnect()
+      } catch (_) {}
+      throw e
     } finally {
       await this.lock.release()
     }

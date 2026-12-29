@@ -89,6 +89,7 @@ module.exports = class Connection {
     this.chunks = []
 
     this.connectionStatus = CONNECTION_STATUS.DISCONNECTED
+    this.pendingConnect = null
     this.correlationId = 0
     this.requestQueue = new RequestQueue({
       instrumentationEmitter,
@@ -172,8 +173,20 @@ module.exports = class Connection {
       this.authenticatedAt = null
 
       let timeoutId
+      let socket
+
+      // Identity of this connect attempt. Events from a superseded socket
+      // (e.g. a late 'error'/'end' from a previous attempt) must not mutate
+      // the state of, or disconnect, the socket that replaced it.
+      const isCurrentSocket = () => socket === undefined || this.socket === socket
+      const attempt = { socket: null, reject, settled: false }
+      this.pendingConnect = attempt
 
       const onConnect = () => {
+        if (!isCurrentSocket()) {
+          return
+        }
+        attempt.settled = true
         clearTimeout(timeoutId)
         this.connectionStatus = CONNECTION_STATUS.CONNECTED
         this.requestQueue.scheduleRequestTimeoutCheck()
@@ -181,10 +194,15 @@ module.exports = class Connection {
       }
 
       const onData = data => {
-        this.processData(data)
+        if (isCurrentSocket()) {
+          this.processData(data)
+        }
       }
 
       const onEnd = async () => {
+        if (!isCurrentSocket()) {
+          return
+        }
         clearTimeout(timeoutId)
 
         const wasConnected = this.isConnected()
@@ -202,9 +220,23 @@ module.exports = class Connection {
         }
 
         await this.disconnect()
+
+        if (!attempt.settled) {
+          attempt.settled = true
+          reject(
+            new KafkaJSConnectionClosedError('Closed connection', {
+              host: this.host,
+              port: this.port,
+            })
+          )
+        }
       }
 
       const onError = async e => {
+        if (!isCurrentSocket()) {
+          return
+        }
+        attempt.settled = true
         clearTimeout(timeoutId)
 
         const error = new KafkaJSConnectionError(`Connection error: ${e.message}`, {
@@ -220,6 +252,10 @@ module.exports = class Connection {
       }
 
       const onTimeout = async () => {
+        if (!isCurrentSocket()) {
+          return
+        }
+        attempt.settled = true
         const error = new KafkaJSConnectionError('Connection timeout', {
           broker: `${this.host}:${this.port}`,
         })
@@ -230,6 +266,26 @@ module.exports = class Connection {
         reject(error)
       }
 
+      const onClose = async () => {
+        if (!isCurrentSocket() || attempt.settled) {
+          return
+        }
+        // The socket closed before connecting (or was ended by a
+        // disconnect while connecting): fail fast instead of waiting
+        // for the full connectionTimeout.
+        clearTimeout(timeoutId)
+        const error = new KafkaJSConnectionClosedError('Closed connection', {
+          host: this.host,
+          port: this.port,
+        })
+        this.rejectRequests(error)
+        await this.disconnect()
+        if (!attempt.settled) {
+          attempt.settled = true
+          reject(error)
+        }
+      }
+
       this.logDebug(`Connecting`, {
         ssl: !!this.ssl,
         sasl: !!this.sasl,
@@ -237,7 +293,8 @@ module.exports = class Connection {
 
       try {
         timeoutId = setTimeout(onTimeout, this.connectionTimeout)
-        this.socket = createSocket({
+        attempt.timeoutId = timeoutId
+        socket = createSocket({
           socketFactory: this.socketFactory,
           host: this.host,
           port: this.port,
@@ -247,8 +304,12 @@ module.exports = class Connection {
           onEnd,
           onError,
           onTimeout,
+          onClose,
         })
+        attempt.socket = socket
+        this.socket = socket
       } catch (e) {
+        attempt.settled = true
         clearTimeout(timeoutId)
         reject(
           new KafkaJSConnectionError(`Failed to connect: ${e.message}`, {
@@ -274,6 +335,20 @@ module.exports = class Connection {
     if (this.socket) {
       this.socket.end()
       this.socket.unref()
+    }
+
+    // A connect still in flight on this socket will never succeed now;
+    // reject it instead of leaving it to hang until connectionTimeout.
+    const pending = this.pendingConnect
+    if (pending && !pending.settled && pending.socket === this.socket) {
+      pending.settled = true
+      clearTimeout(pending.timeoutId)
+      pending.reject(
+        new KafkaJSConnectionClosedError('Closed connection', {
+          host: this.host,
+          port: this.port,
+        })
+      )
     }
 
     this.connectionStatus = CONNECTION_STATUS.DISCONNECTED

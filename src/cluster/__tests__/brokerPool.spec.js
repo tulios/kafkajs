@@ -9,6 +9,8 @@ const { KafkaJSProtocolError, KafkaJSConnectionError } = require('../../errors')
 const { createErrorFromCode, errorCodes } = require('../../protocol/error')
 const BrokerPool = require('../brokerPool')
 const Broker = require('../../broker')
+const ConnectionPool = require('../../network/connectionPool')
+const { EventEmitter } = require('events')
 
 describe('Cluster > BrokerPool', () => {
   let topicName, brokerPool
@@ -27,6 +29,65 @@ describe('Cluster > BrokerPool', () => {
 
   it('defaults metadataMaxAge to 0', () => {
     expect(brokerPool.metadataMaxAge).toEqual(0)
+  })
+
+  describe('#connectBroker', () => {
+    test('a failed connect does not end the next waiting connect socket', async () => {
+      const sockets = []
+      const socketFactory = ({ onConnect }) => {
+        const socket = new EventEmitter()
+        socket.ended = false
+        socket.end = () => {
+          socket.ended = true
+        }
+        socket.unref = () => {}
+        socket.write = () => {}
+        sockets.push(socket)
+        // First socket never connects; later sockets connect after a delay
+        if (sockets.length > 1) {
+          setTimeout(() => {
+            if (!socket.ended) {
+              onConnect()
+            }
+          }, 20)
+        }
+        return socket
+      }
+      const connectionPool = new ConnectionPool({
+        host: 'localhost',
+        port: 9092,
+        logger: newLogger(),
+        socketFactory,
+        connectionTimeout: 80,
+        requestTimeout: 1000,
+        clientId: 'test-connect-race',
+      })
+      const broker = new Broker({ connectionPool, logger: newLogger(), versions: {} })
+      const pool = new BrokerPool({
+        connectionPoolBuilder: { build: async () => connectionPool },
+        logger: newLogger(),
+        retry: { retries: 0 },
+      })
+
+      const results = await Promise.allSettled([
+        pool.connectBroker(broker),
+        pool.connectBroker(broker),
+        pool.connectBroker(broker),
+      ])
+
+      expect(results[0].status).toEqual('rejected')
+      expect(results[1].status).toEqual('fulfilled')
+      expect(results[2].status).toEqual('fulfilled')
+      expect(sockets).toHaveLength(2)
+      expect(sockets[0].ended).toEqual(true)
+      expect(sockets[1].ended).toEqual(false)
+      expect(broker.isConnected()).toEqual(true)
+
+      // Legitimate shutdown still closes the current socket
+      await broker.disconnect()
+      expect(sockets[1].ended).toEqual(true)
+      expect(broker.isConnected()).toEqual(false)
+    })
   })
 
   describe('#connect', () => {
